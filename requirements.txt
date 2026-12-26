@@ -1,0 +1,8 @@
+fastapi>=0.115
+uvicorn[standard]>=0.32
+python-multipart>=0.0.12
+pypdf>=5.1
+python-dotenv>=1.0
+openai>=1.55
+numpy>=2.1
+chromadb>=0.5

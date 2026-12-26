@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>校园制度知识库问答</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: #f5f7fa; color: #1f2d3d;
+      font-family: "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    }
+    header {
+      background: #fff; border-bottom: 1px solid #e4e7ed; padding: 14px 24px;
+      display: flex; align-items: center; gap: 12px; position: sticky; top: 0; z-index: 10;
+    }
+    header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+    .badge {
+      font-size: 12px; color: #606266; background: #f0f2f5;
+      border-radius: 10px; padding: 2px 10px;
+    }
+    .badge.warn { color: #b88230; background: #fdf6ec; }
+    main { max-width: 900px; margin: 20px auto 60px; padding: 0 16px; }
+    .card {
+      background: #fff; border: 1px solid #e4e7ed; border-radius: 8px;
+      padding: 18px 20px; margin-bottom: 16px;
+    }
+    .card h2 {
+      font-size: 14px; margin: 0 0 14px; color: #303133;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .card h2 small { font-weight: 400; color: #909399; font-size: 12px; }
+    .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    input[type="file"] { font-size: 13px; }
+    input[type="text"] {
+      flex: 1; min-width: 240px; padding: 9px 12px; font-size: 14px;
+      border: 1px solid #dcdfe6; border-radius: 6px; outline: none;
+    }
+    input[type="text"]:focus { border-color: #409eff; }
+    button {
+      padding: 9px 18px; font-size: 14px; border: none; border-radius: 6px;
+      background: #409eff; color: #fff; cursor: pointer;
+    }
+    button:disabled { background: #a0cfff; cursor: not-allowed; }
+    button.ghost { background: #fff; color: #606266; border: 1px solid #dcdfe6; }
+    button.danger { background: #fff; color: #f56c6c; border: 1px solid #fbc4c4; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid #f0f2f5; }
+    th { color: #909399; font-weight: 500; }
+    .muted { color: #909399; font-size: 13px; }
+    #answer {
+      min-height: 90px; white-space: pre-wrap; line-height: 1.9; font-size: 14px;
+    }
+    .ref { border: 1px solid #ebeef5; border-radius: 6px; padding: 10px 12px; margin-top: 10px; }
+    .ref .meta { font-size: 12px; color: #909399; margin-bottom: 6px; }
+    .ref .meta a { color: #409eff; font-weight: 600; text-decoration: none; }
+    .ref .meta a:hover { text-decoration: underline; }
+    .ref p { margin: 0; font-size: 13px; line-height: 1.8; color: #606266; }
+    .empty { color: #c0c4cc; font-size: 13px; padding: 8px 0; }
+    .toast { font-size: 13px; color: #67c23a; margin-left: 8px; }
+    .toast.err { color: #f56c6c; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>校园制度知识库问答</h1>
+    <span class="badge" id="mode">加载中</span>
+    <span class="badge" id="docCount">0 份文档</span>
+  </header>
+
+  <main>
+    <section class="card">
+      <h2>知识库文档 <small>支持 PDF / Markdown / TXT，单文件 ≤ 10MB</small></h2>
+      <div class="row">
+        <input type="file" id="file" accept=".pdf,.md,.txt" />
+        <button id="uploadBtn">上传并入库</button>
+        <span class="toast" id="uploadMsg"></span>
+      </div>
+      <div id="docList" style="margin-top: 14px"></div>
+    </section>
+
+    <section class="card">
+      <h2>提问 <small>回答会标注引用来源</small></h2>
+      <div class="row">
+        <input type="text" id="question" placeholder="例如：重修申请最晚什么时候提交？" />
+        <button id="askBtn">提问</button>
+      </div>
+      <div id="answer" style="margin-top: 16px"></div>
+      <div id="refs"></div>
+    </section>
+  </main>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    function setMsg(text, isError) {
+      const el = $('uploadMsg');
+      el.textContent = text;
+      el.className = 'toast' + (isError ? ' err' : '');
+    }
+
+    async function loadHealth() {
+      try {
+        const d = await (await fetch('/health')).json();
+        $('mode').textContent = d.mock_mode
+          ? 'Mock 模式（未配置模型 Key）'
+          : `${d.chat_model} · ${d.embed_model}`;
+        $('mode').className = 'badge' + (d.mock_mode ? ' warn' : '');
+      } catch {
+        $('mode').textContent = '后端未连接';
+        $('mode').className = 'badge warn';
+      }
+    }
+
+    async function loadDocs() {
+      const res = await (await fetch('/documents')).json();
+      const items = res.data.items || [];
+      $('docCount').textContent = `${items.length} 份文档`;
+      if (!items.length) {
+        $('docList').innerHTML = '<div class="empty">还没有文档，先上传一份制度文件</div>';
+        return;
+      }
+      const rows = items
+        .map(
+          (d) => `<tr>
+            <td>${escapeHtml(d.doc_name)}</td>
+            <td>${d.chunk_count} 块</td>
+            <td>${(d.size / 1024).toFixed(1)} KB</td>
+            <td>${d.uploaded_at}</td>
+            <td><button class="danger" data-id="${d.doc_id}">删除</button></td>
+          </tr>`
+        )
+        .join('');
+      $('docList').innerHTML = `<table>
+        <thead><tr><th>文件名</th><th>切块数</th><th>大小</th><th>上传时间</th><th></th></tr></thead>
+        <tbody>${rows}</tbody></table>`;
+      $('docList').querySelectorAll('button[data-id]').forEach((btn) => {
+        btn.onclick = () => removeDoc(btn.dataset.id);
+      });
+    }
+
+    async function removeDoc(docId) {
+      if (!confirm('删除该文档及其全部向量？')) return;
+      await fetch(`/documents/${docId}`, { method: 'DELETE' });
+      loadDocs();
+    }
+
+    function escapeHtml(text) {
+      return text.replace(/[&<>"']/g, (ch) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      })[ch]);
+    }
+
+    $('uploadBtn').onclick = async () => {
+      const file = $('file').files[0];
+      if (!file) return setMsg('请先选择文件', true);
+      const form = new FormData();
+      form.append('file', file);
+      $('uploadBtn').disabled = true;
+      setMsg('解析入库中…');
+      try {
+        const res = await fetch('/documents/upload', { method: 'POST', body: form });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '上传失败');
+        const d = data.data;
+        setMsg(d.duplicated ? `已存在：${d.doc_name}` : `入库成功，切块 ${d.chunk_count} 个`);
+        await loadDocs();
+      } catch (e) {
+        setMsg(e.message, true);
+      } finally {
+        $('uploadBtn').disabled = false;
+      }
+    };
+
+    let currentSource = null;
+
+    $('askBtn').onclick = () => {
+      const q = $('question').value.trim();
+      if (!q) return;
+      if (currentSource) currentSource.close();
+
+      $('answer').textContent = '';
+      $('refs').innerHTML = '';
+      $('askBtn').disabled = true;
+
+      const source = new EventSource(`/chat/stream?q=${encodeURIComponent(q)}`);
+      currentSource = source;
+
+      source.addEventListener('references', (e) => {
+        const refs = JSON.parse(e.data);
+        if (!refs.length) {
+          $('refs').innerHTML = '<div class="empty">未检索到达到阈值的片段</div>';
+          return;
+        }
+        $('refs').innerHTML = refs
+          .map(
+            (r) => `<div class="ref">
+              <div class="meta"><a href="/documents/${r.doc_id}/raw" target="_blank" rel="noopener">[${escapeHtml(r.doc_name)}]</a> ${r.section ? escapeHtml(r.section) + ' · ' : ''}第 ${r.chunk_index + 1} 段 ·
+                相似度 ${(r.score * 100).toFixed(1)}%</div>
+              <p>${escapeHtml(r.snippet.slice(0, 180))}${r.snippet.length > 180 ? '…' : ''}</p>
+            </div>`
+          )
+          .join('');
+      });
+
+      source.addEventListener('token', (e) => {
+        $('answer').textContent += JSON.parse(e.data);
+      });
+
+      source.addEventListener('done', () => {
+        source.close();
+        currentSource = null;
+        $('askBtn').disabled = false;
+      });
+
+      source.onerror = () => {
+        source.close();
+        currentSource = null;
+        $('askBtn').disabled = false;
+        if (!$('answer').textContent) $('answer').textContent = '请求失败，请检查后端是否运行。';
+      };
+    };
+
+    $('question').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') $('askBtn').click();
+    });
+
+    loadHealth();
+    loadDocs();
+  </script>
+</body>
+</html>
